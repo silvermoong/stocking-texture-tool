@@ -41,12 +41,6 @@ def lang():
     return v if v in LANGS else system_lang()
 
 
-def chosen():
-    """The language the user picked with the switch, or None (following Windows)."""
-    v = settings.get('lang')
-    return v if v in LANGS else None
-
-
 def set_lang(code):
     """The 中 / EN switch: 'zh', 'en', or None to follow Windows again."""
     settings.update(lang=code if code in LANGS else None)

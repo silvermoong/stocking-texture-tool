@@ -3,7 +3,7 @@ import os
 import re
 import shutil
 
-from stocking import settings
+from stocking import i18n, settings
 
 
 def test_isolated_settings_survive_their_temp_folder_being_cleaned(monkeypatch):
@@ -26,15 +26,24 @@ def test_interface_size_is_kept_and_served_on_the_page(api, monkeypatch):
     folder = os.path.dirname(settings._FILE)
     try:
         c = api
-        assert c.get('/api/ui-scale').json()['scale'] == 100
         assert 'style="--k: 1"' in c.get('/').text
         assert c.post('/api/ui-scale', json={'scale': 125}).json()['scale'] == 125
         assert settings.get('ui_scale') == 125
         assert '<html style="--k: 1.25" lang=' in c.get('/').text
         assert c.post('/api/ui-scale', json={'scale': 90}).status_code == 400
-        assert c.get('/api/ui-scale').json()['scale'] == 125
+        assert settings.get('ui_scale') == 125
+        assert c.get('/api/ui-scale').status_code == 405
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def test_language_is_set_by_post_and_served_on_the_page(api, monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, '_FILE', str(tmp_path / 'settings.json'))
+    monkeypatch.setattr(i18n, '_forced', None)
+    assert api.get('/api/lang').status_code == 405
+    assert api.post('/api/lang', json={'lang': 'en'}).json() == {'lang': 'en'}
+    assert settings.get('lang') == 'en'
+    assert re.search(r'<html[^>]*\blang="en"', api.get('/').text)
 
 
 def test_page_receives_each_saved_tool_preference_or_unset(api, monkeypatch, tmp_path):

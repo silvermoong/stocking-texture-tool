@@ -11,7 +11,6 @@ import glob
 import json
 import os
 import time
-import urllib.request
 import uuid
 
 import cv2
@@ -104,30 +103,3 @@ def load(d=DIR):
     return Document.from_snapshot(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), meta['name'], meta.get('path'),
                                   regions, strokes, sparkle, meta.get('look'), dividers, meta.get('erased', []),
                                   meta.get('color_exclude', True), meta.get('guides_saved', False))
-
-
-def rescue(port, d=DIR, timeout=30):
-    """Pull the open document out of a running server through its HTTP API and save it as the session.
-
-    For servers from before sessions existed, which can only be stopped by killing them. Returns True if a
-    document was saved."""
-    base = f'http://127.0.0.1:{port}'
-
-    def get(path):
-        with urllib.request.urlopen(base + path, timeout=timeout) as r:
-            return r.read()
-    st = json.loads(get('/api/doc'))
-    if not st:
-        return False
-    art_png = get(f"/api/doc/{st['id']}/art")
-    regions, index = [], {}
-    for i, r in enumerate(st['regions']):
-        png = cv2.imdecode(np.frombuffer(get(f"/api/doc/{st['id']}/regions/{r['id']}/mask"), np.uint8),
-                           cv2.IMREAD_UNCHANGED)
-        regions.append((r['name'], r['color'], png[..., 3] > 0))
-        index[r['id']] = i
-    strokes = [(np.asarray(s['pts'], float).reshape(-1, 2), index.get(s['region'])) for s in st['strokes']]
-    dividers = [np.asarray(dv['pts'], float).reshape(-1, 2) for dv in st.get('dividers', [])]
-    write(d, st['id'], art_png, st['name'], st.get('path'), regions, strokes, dividers=dividers,
-          color_exclude=st.get('color_exclude', True))
-    return True

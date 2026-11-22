@@ -244,7 +244,6 @@ class Document:
         self.erased = []                # (x, y) where the user deleted a found wall: walls there are dropped
         self.color_exclude = True       # 颜色排除: drop region pixels whose colour is far from the stocking's
         self._known = {}                # every region that is live or that undo/redo can bring back, by id
-        self.dirty = False              # edited since opening
         self._saved_at = None           # the edit on top of the undo stack when the guides last matched a file
                                         # (opened, or exported as 丝袜引导.psd); NEVER_SAVED: no file has them
         self.edits = 0                  # bumped by every edit, undo and redo (the autosave watches it)
@@ -303,7 +302,6 @@ class Document:
             if dividers is not None:
                 doc.dividers = [Divider(next(doc._ids), Q) for Q in trace.trace_lines(dividers)]
             doc._touch()
-            doc.dirty = False
         return doc
 
     def _import_strokes(self, stroke_alpha):
@@ -346,7 +344,6 @@ class Document:
                     doc.dividers.append(Divider(next(doc._ids), pts))
             doc.erased = [(float(x), float(y)) for x, y in erased]
             doc._touch()
-            doc.dirty = True
             doc._saved_at = None if guides_saved else NEVER_SAVED
         return doc
 
@@ -566,8 +563,6 @@ class Document:
         del undo[:-UNDO_LIMIT]
         cleared = list(redo)
         redo.clear()
-        if op[0] != 'look':                                         # a look change is no edit of the guides
-            self.dirty = True
         self.edits += 1
         if page == 'guides':
             if self._held:                                          # inside _batch, undo is the step's own list
@@ -1029,8 +1024,6 @@ class Document:
             op = undo.pop()
             self._apply(op, False)
             redo.append(op)
-            if op[0] != 'look':
-                self.dirty = True
             self.edits += 1
             return True
 
@@ -1042,8 +1035,6 @@ class Document:
             op = redo.pop()
             self._apply(op, True)
             undo.append(op)
-            if op[0] != 'look':
-                self.dirty = True
             self.edits += 1
             return True
 
@@ -1228,9 +1219,9 @@ class Document:
                 cycle = {'region': L['rid'], 'k': L['k'], 'n': len(L['cands']), 'subtract': L['subtract'],
                          'pt': L['pt'], 'click': L['click']}
             return {'id': self.id, 'name': self.name, 'path': self.path, 'width': self.w, 'height': self.h,
-                    'course_step': self.course_step, 'regions': regions, 'strokes': strokes, 'dividers': dividers,
-                    'has_depth': self._disparity is not None, 'color_exclude': self.color_exclude,
-                    'can_undo': bool(self._undo), 'can_redo': bool(self._redo), 'dirty': self.dirty,
+                    'regions': regions, 'strokes': strokes, 'dividers': dividers,
+                    'color_exclude': self.color_exclude,
+                    'can_undo': bool(self._undo), 'can_redo': bool(self._redo),
                     'can_undo_look': bool(self._undo_look), 'can_redo_look': bool(self._redo_look),
                     'look_rev': self.look_rev,
                     'unsaved_guides': self.unsaved_guides(),

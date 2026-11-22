@@ -2,9 +2,9 @@
 
     pythonw -m stocking [file] [--port N] [--no-window] [--stay] [--isolated]
 
-A running server is reused only if it runs the same code; an older one is asked to save its session and stop (or,
-if it predates sessions, has its document pulled out over HTTP and is terminated), and the new server takes over
-its port, so open windows reconnect and reload. The new server restores the last session unless a file is given.
+A running server is reused only if it runs the same code; an older one is asked to save its session and stop, and the
+new server takes over its port, so open windows reconnect and reload. The new server restores the last session unless
+a file is given.
 Without --stay the server exits about 20 s after the last window closes; the session is saved as edits happen.
 --isolated runs a separate server that neither reuses nor registers as the shared one, and has no session and
 settings of its own (development and tests).
@@ -18,7 +18,6 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.error
 import urllib.request
 import webbrowser
 
@@ -74,16 +73,8 @@ def _retire(port, info, wait=15):
     try:
         _request(port, '/api/shutdown', {}, timeout=10)
         graceful = True
-    except urllib.error.HTTPError:
-        graceful = False            # predates sessions: no /api/shutdown
     except Exception:
         graceful = False
-    if not graceful:
-        from . import session
-        try:
-            session.rescue(port)
-        except Exception as e:
-            print(f'could not rescue the document from the old server: {e}', file=sys.stderr)
     end = time.monotonic() + wait
     while time.monotonic() < end:
         if not _alive(port) and _port_free(port):

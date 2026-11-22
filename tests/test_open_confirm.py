@@ -1,9 +1,11 @@
 """A file handed to a tool that is already running (dragged onto the desktop shortcut or start.bat, or given on the
 command line) must not replace an image whose regions and 走向 lines are not exported yet: it waits until the page has
 asked, as it does for 打开… and a file dropped on the window."""
+import io
 import os
 import shutil
 import sys
+from urllib import request
 
 import cv2
 import numpy as np
@@ -51,6 +53,12 @@ def second(tmp_path):
     return str(p)
 
 
+def test_document_state_omits_unused_fields(opened, api):
+    state = api.get('/api/doc').json()
+    assert state['id'] == opened.id and 'path' in state
+    assert {'dirty', 'has_depth', 'course_step'}.isdisjoint(state)
+
+
 def waiting(api):
     """The file that waits, as a window reads it when it connects; None when none does."""
     r = api.get('/api/open/pending')
@@ -69,6 +77,13 @@ def test_a_file_from_the_launcher_waits_while_the_guides_are_not_exported(opened
     assert r.status_code == 200 and r.json() == {'pending': True, 'name': 'second.png'}
     st = api.get('/api/doc').json()
     assert st['id'] == opened.id and st['name'] == 'first.png' and st['unsaved_guides'] is True
+
+
+@pytest.mark.parametrize('extra', [{}, {'ask': False}], ids=['omitted', 'false'])
+def test_a_path_without_opt_in_still_waits_for_confirmation(opened, second, api, extra):
+    r = api.post('/api/open/path', json={'path': second, **extra})
+    assert r.status_code == 200 and r.json() == {'pending': True, 'name': 'second.png'}
+    assert api.get('/api/doc').json()['id'] == opened.id
 
 
 def test_a_window_that_connects_later_finds_the_waiting_file(opened, second, api):
@@ -150,6 +165,31 @@ def test_the_launcher_asks_when_it_hands_a_file_to_a_running_tool(monkeypatch, s
     monkeypatch.setattr(launcher, '_request', lambda port, path, body=None, timeout=1.0: sent.append((port, path, body)))
     launcher.main()
     assert sent == [(8765, '/api/open/path', {'path': os.path.abspath(second), 'ask': True})]
+
+
+def test_takeover_after_failed_shutdown_does_not_download_the_open_document(monkeypatch, tmp_path):
+    from stocking import __main__ as launcher
+
+    runfile = tmp_path / 'server.json'
+    runfile.write_text('{"port": 8765}', encoding='utf-8')
+    paths = []
+
+    def answer(req, *, timeout):
+        url = req if isinstance(req, str) else req.full_url
+        path = url.removeprefix('http://127.0.0.1:8765')
+        paths.append(path)
+        if path == '/api/ping':
+            return io.BytesIO(b'{"app": "stocking-texture", "version": "older", "pid": 1234}')
+        raise TimeoutError(path)
+
+    monkeypatch.setattr(sys, 'argv', ['stocking', '--no-window'])
+    monkeypatch.setattr(launcher, 'RUNFILE', str(runfile))
+    monkeypatch.setattr(request, 'urlopen', answer)
+    # Stop the test when the old process would be terminated; never kill a real process or start a new server.
+    monkeypatch.setattr(os, 'kill', lambda pid, sig: sys.exit(pid))
+    with pytest.raises(SystemExit, match='^1234$'):
+        launcher.main()
+    assert set(paths) == {'/api/ping', '/api/shutdown'}
 
 
 def test_an_answer_given_for_an_image_that_is_no_longer_open_opens_nothing(opened, second, api, monkeypatch):

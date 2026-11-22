@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 import cv2
 import numpy as np
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -321,34 +321,24 @@ class UiScaleIn(BaseModel):
     scale: int
 
 
-@app.get('/api/ui-scale')
-def get_ui_scale():
-    return {'scale': ui_scale(), 'choices': list(UI_SCALES)}
-
-
 @app.post('/api/ui-scale')
 def set_ui_scale(body: UiScaleIn):
     """The 界面大小 menu; the page reloads to show it."""
     if body.scale not in UI_SCALES:
         raise HTTPException(400, tr('界面大小只能是 {choices}', choices=' / '.join(f'{s}%' for s in UI_SCALES)))
     settings.update(ui_scale=body.scale)
-    return get_ui_scale()
+    return {'scale': ui_scale()}
 
 
 class LangIn(BaseModel):
     lang: str | None = None             # 'zh', 'en', or None to follow Windows
 
 
-@app.get('/api/lang')
-def get_lang():
-    return {'lang': i18n.lang(), 'chosen': i18n.chosen(), 'system': i18n.system_lang()}
-
-
 @app.post('/api/lang')
 def set_lang(body: LangIn):
     """The 中 / EN switch; the page reloads to show it."""
     i18n.set_lang(body.lang)
-    return get_lang()
+    return {'lang': i18n.lang()}
 
 
 @app.get('/api/ping')
@@ -400,16 +390,12 @@ def open_dialog():
 
 class PathIn(BaseModel):
     path: str
-    ask: bool = False                   # the launcher's: do not replace an image whose guides no file holds; ask first
 
 
 @app.post('/api/open/path')
 def open_by_path(body: PathIn):
-    """Open the file at a path. With ask (the launcher's, for a file handed to the running tool from outside) it opens
-    only if nothing is lost: see open_asking. Returns the new document's state, or {'pending', 'name'} for a file that
-    waits."""
-    if not body.ask:
-        return state_of(open_path(body.path))
+    """Open a file handed to the running tool (see open_asking). Returns the new document's state, or
+    {'pending', 'name'} if the file waits for confirmation."""
     d = open_asking(body.path)
     return state_of(d) if d is not None else {'pending': True, 'name': os.path.basename(body.path)}
 
