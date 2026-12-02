@@ -1859,6 +1859,40 @@ def test_reset_all_tooltip_says_what_changes_and_how_to_undo(ui, lang, reset):
     }})()''')
 
 
+def test_texture_fade_clicked_before_the_first_look_response(tmp_path):
+    uibrowser.require()
+    with uibrowser.running(tmp_path) as (server, browser), contextlib.closing(browser.page()) as page:
+        doc = uibrowser.synthetic_document(server, w=320, h=480)['id']
+        path = f'/api/doc/{doc}/look'
+        page.goto(server.url + '/')
+        page.wait_for('!document.body.classList.contains("no-doc")', what='the document to show')
+        page.evaluate(f'''(() => {{
+            const real = window.fetch;
+            window.fetch = async (url, opt) => {{
+                if (url !== {json.dumps(path)} || opt?.method !== 'GET') return real(url, opt);
+                window.fetch = real;
+                const response = await real(url, opt);
+                await new Promise(go => {{ window.__releaseLook = go; }});
+                return response;
+            }};
+        }})()''')
+        page.click('#tab-look')
+        page.wait_for('typeof window.__releaseLook === "function"', what='the first texture settings response')
+        checked = 'document.querySelector("#fade").checked'
+        before = page.evaluate(checked)
+        page.click('#fade')
+        assert page.evaluate(checked) != before  # the pointer reached the switch while the response was held
+        page.screenshot('texture-fade-before-settings-arrive')
+        page.check_errors()
+        page.evaluate('window.__releaseLook()')
+        page.wait_for('!!document.querySelector("#strength-val").textContent', what='the texture settings to show')
+        assert page.evaluate(checked) is True
+        assert server.api(path)['params']['fade'] is True
+        page.click('#fade')
+        uibrowser._wait('the next fade change to be saved', lambda: not server.api(path)['params']['fade'], 10)
+        assert page.evaluate(checked) is False
+
+
 def test_undo_never_goes_past_a_texture_change_that_could_not_be_saved(tmp_path):
     uibrowser.require()
     with uibrowser.running(tmp_path) as (server, browser), contextlib.closing(browser.page()) as page:

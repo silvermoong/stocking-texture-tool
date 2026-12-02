@@ -580,6 +580,7 @@ export function createLook({ getDoc, getArt, request, edit, flash, setTip, focus
   }
 
   function set(changes, { immediate = true, gesture = null } = {}) {
+    if (!L.params) return;
     // A step of the 纹理 history: a click is one; so is a drag of a slider (its `gesture`), till it rests a moment.
     const now = performance.now();
     if (!gesture || gesture !== L.gesture || now - L.gestureAt > GESTURE_MS) L.newStep = true;
