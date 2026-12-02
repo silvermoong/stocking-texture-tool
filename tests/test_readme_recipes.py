@@ -87,3 +87,15 @@ def test_recipe_names_only_elements_the_page_has(path):
             missing += [f'step {n}: #{name}' for name in sorted(want_ids - ids)]
             missing += [f'step {n}: data-style={name}' for name in sorted(want_styles - styles)]
     assert not missing, f'{os.path.basename(path)} names what the page no longer has: {missing}'
+
+
+@pytest.mark.parametrize('recipe', ['b1_black.json', 'b1_white.json'])
+def test_style_recipe_enables_sparkles_before_setting_levels(recipe):
+    with open(os.path.join(FOLDER, recipe), encoding='utf-8') as f:
+        steps = json.load(f)['steps']
+    enabled = False
+    for n, step in enumerate(steps, 1):
+        if 'check' in step and step['check'][0] == '#sparkle-on':
+            enabled = step['check'][1] is True
+        if 'range' in step and step['range'][0] in ('#sparkle-depth', '#sparkle-bright'):
+            assert enabled, f"step {n}: enable #sparkle-on before setting {step['range'][0]}"
