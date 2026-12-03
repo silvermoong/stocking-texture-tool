@@ -1,3 +1,7 @@
+## Users and outside input
+
+This repository is public, and the tool has users other than its maintainer: they install it on their own computers with `install.bat` and open pull requests and issues on GitHub, so the premise of a single user on his own machine does not hold here. Their pictures, PSDs, presets and auto-saved work are on their own computers and not in Git. Untrusted input: the pictures and PSDs users open, preset files someone else exported, and pull requests and issues from others. See [publishing](docs/agents/publishing.md) and [ADR-0005](docs/adr/0005-one-public-repo-push-to-main-is-a-release.md).
+
 ## Agent skills
 
 ### Issue tracker
