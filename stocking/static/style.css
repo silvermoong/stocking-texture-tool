@@ -634,8 +634,11 @@ body[data-mode="look"] .stage { overflow-y: auto; scrollbar-gutter: stable; }   
 .render-veil.delayed { animation: veil-in .18s ease .22s both; }
 .render-veil::before {
   content: ""; position: absolute; inset: 0;
-  background: linear-gradient(105deg, transparent 22%, rgba(255, 255, 255, .16) 46%, rgba(255, 255, 255, .28) 50%, rgba(255, 255, 255, .16) 54%, transparent 78%);
-  transform: translateX(-100%);
+  /* 90deg fades to alpha 0 along the full left/right edges of ::before, then skewX tilts the sheen without ever
+     clipping a bright stop against ::before's vertical box boundary on tall portrait previews; 15cqh > 0.5*tan(15deg)
+     clears the skewed corners off-frame at any aspect ratio. */
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, .14) 35%, rgba(255, 255, 255, .26) 50%, rgba(255, 255, 255, .14) 65%, rgba(255, 255, 255, 0) 100%);
+  transform: translateX(calc(-100% - 15cqh)) skewX(-15deg);
   animation: render-sweep 1.35s ease-in-out infinite;
 }
 .render-badge {
@@ -661,8 +664,8 @@ body[data-mode="look"] .stage { overflow-y: auto; scrollbar-gutter: stable; }   
   .render-badge { display: none; }
 }
 @keyframes render-sweep {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(100%); }
+  from { transform: translateX(calc(-100% - 15cqh)) skewX(-15deg); }
+  to { transform: translateX(calc(100% + 15cqh)) skewX(-15deg); }
 }
 @keyframes veil-in {
   from { opacity: 0; }

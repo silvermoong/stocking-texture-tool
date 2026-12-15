@@ -3403,7 +3403,32 @@ def test_first_render_shows_original_on_effect_side_with_animation_until_ready(u
         assert max(cv['widthDiff'], cv['heightDiff']) <= 1.5, pending
 
         page.hover('.status')
-        page.screenshot(f'render-pending-{lang}-{size[0]}x{size[1]}')
+        if size[0] >= 1280 and lang == 'zh':
+            # Pause the sweep at mid-travel so the screenshot and pixel-continuity check deterministically
+            # inspect the tall portrait effect side while the diagonal band crosses it.
+            page.evaluate('''for (const a of document.querySelector('#fit-rendering').getAnimations({ subtree: true })) {
+                if (a.animationName === 'render-sweep') { a.pause(); a.currentTime = 675; }
+            }''')
+        shot_path = page.screenshot(f'render-pending-{lang}-{size[0]}x{size[1]}')
+        if size[0] >= 1280 and lang == 'zh':
+            page.evaluate('''for (const a of document.querySelector('#fit-rendering').getAnimations({ subtree: true })) {
+                if (a.animationName === 'render-sweep') a.play();
+            }''')
+            if shot_path:
+                import cv2
+                import numpy as np
+                frame = cv2.imread(shot_path)
+                box = page.evaluate('''(() => {
+                    const r = document.querySelector('#fit-rendering').getBoundingClientRect();
+                    return [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)];
+                })()''')
+                # Horizontal scan across the flat grey strip above the dark bar (below the Result tag).
+                y = box[1] + round((box[3] - box[1]) * 0.08)
+                row = frame[y, box[0] + 6:box[2] - 6, 0].astype(int)
+                max_step = int(np.max(np.abs(np.diff(row))))
+                span = int(np.max(row) - np.min(row))
+                assert span >= 8, f'expected visible mid-sweep sheen across effect side, got span={span}'
+                assert max_step <= 4, f'hard vertical cut in shimmer sweep: max adjacent step={max_step}'
 
         # Moving the comparison slider while rendering keeps the veil strictly on the right (effect) side.
         page.evaluate('document.querySelector("#compare").focus()')
