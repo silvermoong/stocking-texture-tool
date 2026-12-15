@@ -3280,3 +3280,205 @@ def test_the_interface_size_control_lays_the_page_out_anew(check_ui):
             assert page.evaluate(f'document.querySelector("{control}").checkVisibility({{visibilityProperty: true}})')
     finally:
         server.set_scale(100)
+
+
+@pytest.mark.parametrize('lang, label, status_busy', (
+    ('zh', '渲染中…', '更新中…'),
+    ('en', 'Rendering…', 'Updating…'),
+))
+@pytest.mark.parametrize('size', ((1280, 720), (360, 840)), ids=lambda s: f'{s[0]}x{s[1]}')
+def test_first_render_shows_original_on_effect_side_with_animation_until_ready(ui, lang, label, status_busy, size):
+    # First entry into Texture: from the moment /look starts, before /render/fit returns, the right (effect) side
+    # of Whole shows the original artwork instead of empty stage grey, and both previews show a non-blocking
+    # rendering animation that tracks the comparison slider, hides over Detail while Space peeks at the original,
+    # and gives way to the textured result once rendering completes.
+    page = show(ui, lang, 100, size)
+    page.send('Emulation.setEmulatedMedia', features=[{'name': 'prefers-reduced-motion', 'value': 'no-preference'}])
+    try:
+        page.evaluate('''window.__holdLook = true; window.__holdFit = true; window.__holdCrop = true;
+            window.__lookQueue = []; window.__fitQueue = []; window.__cropQueue = [];
+            const real = window.fetch;
+            window.fetch = (url, opt) => {
+                const u = String(url);
+                if (window.__holdLook && (!opt?.method || opt.method === 'GET') && /\\/api\\/doc\\/[^/]+\\/look(\\?|$)/.test(u))
+                    return new Promise((go) => window.__lookQueue.push(() => go(real(url, opt))));
+                if (window.__holdFit && u.includes('/render/fit?'))
+                    return new Promise((go) => window.__fitQueue.push(() => go(real(url, opt))));
+                if (window.__holdCrop && u.includes('/render/crop?'))
+                    return new Promise((go) => window.__cropQueue.push(() => go(real(url, opt))));
+                return real(url, opt);
+            };''')
+        page.click('#tab-look')
+        page.wait_for('window.__lookQueue.length > 0', what='initial /look request to be in flight')
+
+        # Already while /look is computing scene/check data, both previews show the pending state and original base.
+        during_look = page.evaluate('''(() => {
+            const fit = document.querySelector('#fit');
+            const fv = document.querySelector('#fit-rendering');
+            const cv = document.querySelector('#crop-rendering');
+            const status = document.querySelector('#fit-status');
+            return {
+                rightPx: [...fit.getContext('2d').getImageData(fit.width - 4, 4, 1, 1).data].slice(0, 3),
+                fitShown: !fv.hidden && fv.classList.contains('initial'),
+                cropShown: !cv.hidden && cv.classList.contains('initial'),
+                statusText: status.textContent,
+                cropBusy: document.querySelector('#crop').getAttribute('aria-busy'),
+            };
+        })()''')
+        assert all(abs(v - 160) < 8 for v in during_look['rightPx']), during_look
+        assert during_look['fitShown'] and during_look['cropShown'], during_look
+        assert during_look['statusText'] == status_busy and during_look['cropBusy'] == 'true', during_look
+
+        # Release /look; /render/fit and /render/crop now run while held.
+        page.evaluate('window.__holdLook = false; void window.__lookQueue.splice(0).forEach((go) => go());')
+        page.wait_for('window.__fitQueue.length > 0 && window.__cropQueue.length > 0',
+                      what='initial fit and crop requests to be in flight')
+
+        pending = page.evaluate('''(() => {
+            const fit = document.querySelector('#fit');
+            const fitRect = fit.getBoundingClientRect();
+            const cmpRect = document.querySelector('#compare').getBoundingClientRect();
+            const cmpX = cmpRect.left + cmpRect.width / 2;
+            const fv = document.querySelector('#fit-rendering');
+            const cv = document.querySelector('#crop-rendering');
+            const status = document.querySelector('#fit-status');
+            const fvr = fv?.getBoundingClientRect();
+            const cvr = cv?.getBoundingClientRect();
+            const crop = document.querySelector('#crop');
+            const cropRect = crop.getBoundingClientRect();
+            const ctx = fit.getContext('2d');
+            const rightPx = [...ctx.getImageData(fit.width - 4, 4, 1, 1).data].slice(0, 3);
+            // A patch inside the right dark bar (x: 53..70%, y: 10..91%), well below the Detail box, for before/after.
+            const bx = Math.round(fit.width * 0.58), by = Math.round(fit.height * 0.60);
+            const bw = Math.max(4, Math.round(fit.width * 0.08)), bh = Math.max(8, Math.round(fit.height * 0.12));
+            const barPatch = [...ctx.getImageData(bx, by, bw, bh).data];
+            const fvCs = fv ? getComputedStyle(fv) : null;
+            const fvBefore = fv ? getComputedStyle(fv, '::before') : null;
+            const badge = fv?.querySelector('.render-badge');
+            const badgeCs = badge ? getComputedStyle(badge) : null;
+            const spinner = fv?.querySelector('.render-spinner');
+            const spinnerCs = spinner ? getComputedStyle(spinner) : null;
+            const lbl = fv?.querySelector('.render-label');
+            return {
+                rightPx,
+                barPatch,
+                statusText: status.textContent,
+                statusTruncated: status.scrollWidth > status.clientWidth + 1,
+                fitBusyAttr: fit.getAttribute('aria-busy'),
+                cropBusyAttr: crop.getAttribute('aria-busy'),
+                fitVeil: fv && !fv.hidden && {
+                    initial: fv.classList.contains('initial'),
+                    pe: fvCs.pointerEvents,
+                    leftDiff: Math.abs(fvr.left - cmpX),
+                    rightDiff: Math.abs(fvr.right - fitRect.right),
+                    topDiff: Math.abs(fvr.top - fitRect.top),
+                    heightDiff: Math.abs(fvr.height - fitRect.height),
+                    sweepAnim: fvBefore.animationName,
+                    badgeVisible: badgeCs.display !== 'none',
+                    spinnerAnim: spinnerCs.animationName,
+                    labelText: lbl.textContent.trim(),
+                    labelVisible: getComputedStyle(lbl).display !== 'none',
+                },
+                cropVeil: cv && !cv.hidden && {
+                    initial: cv.classList.contains('initial'),
+                    pe: getComputedStyle(cv).pointerEvents,
+                    widthDiff: Math.abs(cvr.width - cropRect.width),
+                    heightDiff: Math.abs(cvr.height - cropRect.height),
+                },
+            };
+        })()''')
+        # Right side of Whole shows the synthetic picture's grey (~160), never the blank stage grey (84).
+        assert all(abs(v - 160) < 8 for v in pending['rightPx']), pending
+        assert pending['statusText'] == status_busy and pending['statusTruncated'] is False, pending
+        assert (pending['fitBusyAttr'], pending['cropBusyAttr']) == ('true', 'true'), pending
+        fv = pending['fitVeil']
+        assert fv and fv['initial'] is True and fv['pe'] == 'none', pending
+        assert max(fv['leftDiff'], fv['rightDiff'], fv['topDiff'], fv['heightDiff']) <= 1.5, pending
+        assert fv['sweepAnim'] == 'render-sweep' and fv['spinnerAnim'] == 'spin', pending
+        assert fv['labelText'] == label, pending
+        if size[0] >= 1280:
+            assert fv['badgeVisible'] and fv['labelVisible'], pending
+        cv = pending['cropVeil']
+        assert cv and cv['initial'] is True and cv['pe'] == 'none', pending
+        assert max(cv['widthDiff'], cv['heightDiff']) <= 1.5, pending
+
+        page.hover('.status')
+        page.screenshot(f'render-pending-{lang}-{size[0]}x{size[1]}')
+
+        # Moving the comparison slider while rendering keeps the veil strictly on the right (effect) side.
+        page.evaluate('document.querySelector("#compare").focus()')
+        press(page, 'End', 'End', 35)
+        page.wait_for('+document.querySelector("#compare").getAttribute("aria-valuenow") >= 99', what='slider at End')
+        assert page.evaluate('document.querySelector("#fit-rendering").getBoundingClientRect().width') <= 1
+        press(page, 'Home', 'Home', 36)
+        page.wait_for('+document.querySelector("#compare").getAttribute("aria-valuenow") <= 1', what='slider at Home')
+        assert page.evaluate('''Math.abs(document.querySelector('#fit-rendering').getBoundingClientRect().width
+            - document.querySelector('#fit').getBoundingClientRect().width) <= 1.5''')
+        # Restore slider to 50% for the remaining checks.
+        for _ in range(5):
+            press(page, 'ArrowRight', 'ArrowRight', 39, shift=True)
+
+        # Release initial renders: both veils clear, status returns to normal, and the right bar is now textured.
+        page.evaluate('''window.__holdFit = false; window.__holdCrop = false;
+            void window.__fitQueue.splice(0).forEach((go) => go());
+            void window.__cropQueue.splice(0).forEach((go) => go());''')
+        page.wait_for('document.querySelector("#fit-rendering").hidden && document.querySelector("#crop-rendering").hidden',
+                      timeout=30, what='both rendering veils to clear')
+        assert page.evaluate('/^(缩到窗口|Scaled)/.test(document.querySelector("#fit-status").textContent)')
+        assert page.evaluate('[document.querySelector("#fit").getAttribute("aria-busy"), '
+                             'document.querySelector("#crop").getAttribute("aria-busy")]') == ['false', 'false']
+        after_patch = page.evaluate('''(() => {
+            const fit = document.querySelector('#fit');
+            const bx = Math.round(fit.width * 0.58), by = Math.round(fit.height * 0.60);
+            const bw = Math.max(4, Math.round(fit.width * 0.08)), bh = Math.max(8, Math.round(fit.height * 0.12));
+            return [...fit.getContext('2d').getImageData(bx, by, bw, bh).data];
+        })()''')
+        assert sum(abs(a - b) for a, b in zip(pending['barPatch'], after_patch)) >= 64, \
+            'effect side should replace the original placeholder with rendered texture'
+
+        if size[0] >= 1280:
+            page.hover('.status')
+            page.screenshot(f'render-done-{lang}-{size[0]}x{size[1]}')
+
+        # Subsequent re-render keeps the previous image and shows the non-initial animation on the effect side;
+        # holding Space in Detail hides the Detail veil so the original is unobstructed, and releasing restores it.
+        page.evaluate('window.__holdFit = true; window.__holdCrop = true;')
+        page.click('[data-style="grain"]')
+        page.wait_for('window.__fitQueue.length > 0 && window.__cropQueue.length > 0', timeout=10,
+                      what='subsequent fit and crop renders in flight')
+        rerender = page.evaluate('''(() => {
+            const fv = document.querySelector('#fit-rendering');
+            const cv = document.querySelector('#crop-rendering');
+            return { fitShown: !fv.hidden, fitInitial: fv.classList.contains('initial'),
+                     cropShown: !cv.hidden, cropDelayed: cv.classList.contains('delayed') };
+        })()''')
+        assert rerender == {'fitShown': True, 'fitInitial': False, 'cropShown': True, 'cropDelayed': True}, rerender
+
+        page.evaluate('document.querySelector("#crop").focus()')
+        page.send('Input.dispatchKeyEvent', type='keyDown', key=' ', code='Space', windowsVirtualKeyCode=32, text=' ')
+        assert page.evaluate('document.querySelector("#peek-hint").classList.contains("on")'
+                             ' && document.querySelector("#crop-rendering").hidden')
+        page.send('Input.dispatchKeyEvent', type='keyUp', key=' ', code='Space', windowsVirtualKeyCode=32)
+        assert page.evaluate('!document.querySelector("#peek-hint").classList.contains("on")'
+                             ' && !document.querySelector("#crop-rendering").hidden')
+
+        if size[0] >= 1280 and lang == 'zh':
+            page.hover('.status')
+            page.screenshot(f'render-rerender-{lang}-{size[0]}x{size[1]}')
+
+        # Leaving Texture and immediately returning while a slow render is still in flight keeps the pending veil up.
+        if size[0] >= 1280 and lang == 'zh':
+            page.click('#tab-edit')
+            page.wait_for('document.body.dataset.mode === "edit"', what='Guides page')
+            page.click('#tab-look')
+            page.wait_for('document.body.dataset.mode === "look" && !document.querySelector("#fit-rendering").hidden',
+                          timeout=5, what='pending veil on immediate return to Texture')
+
+        page.evaluate('''window.__holdFit = false; window.__holdCrop = false;
+            void window.__fitQueue.splice(0).forEach((go) => go());
+            void window.__cropQueue.splice(0).forEach((go) => go());''')
+        page.wait_for('document.querySelector("#fit-rendering").hidden && document.querySelector("#crop-rendering").hidden',
+                      timeout=30, what='re-render veils to clear')
+        page.check_errors()
+    finally:
+        page.send('Emulation.setEmulatedMedia', features=[])

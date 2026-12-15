@@ -316,6 +316,12 @@
       <div class="pane-head"><h3>整体</h3><span id="fit-status" class="pane-note"></span></div>
       <div class="pane-body">
         <canvas id="fit" role="img" aria-label="整体预览" data-tip="点一下，把细节挪到这里"></canvas>
+        <div id="fit-rendering" class="render-veil" aria-hidden="true" hidden>
+          <span class="render-badge">
+            <span class="render-spinner"></span>
+            <span class="render-label">渲染中…</span>
+          </span>
+        </div>
         <div id="compare-tags" class="compare-tags" aria-hidden="true">
           <span id="compare-before">原图</span><span id="compare-after">效果</span>
         </div>
@@ -336,8 +342,16 @@
           <span class="back-to-densest">回到最密处</span><span class="at-densest">已在最密处</span>
         </button>
       </div>
-      <div class="pane-body"><canvas id="crop" tabindex="0" role="img" aria-label="细节预览，方向键移动查看的位置"
-              data-tip="拖动或用方向键看别处"></canvas></div>
+      <div class="pane-body">
+        <canvas id="crop" tabindex="0" role="img" aria-label="细节预览，方向键移动查看的位置"
+                data-tip="拖动或用方向键看别处"></canvas>
+        <div id="crop-rendering" class="render-veil" aria-hidden="true" hidden>
+          <span class="render-badge">
+            <span class="render-spinner"></span>
+            <span class="render-label">渲染中…</span>
+          </span>
+        </div>
+      </div>
       <div class="pane-foot">
         <span id="peek-hint" class="peek"><kbd>空格</kbd>按住看这里的原图</span>
       </div>

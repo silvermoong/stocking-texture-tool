@@ -621,6 +621,59 @@ body[data-mode="look"] .stage { overflow-y: auto; scrollbar-gutter: stable; }   
 .compare-tags.compact span { padding: 0 calc(3px * var(--k)); }
 .compare-tags span { flex: none; white-space: nowrap; padding: 1px calc(7px * var(--k)); border-radius: 2px; background: color-mix(in oklab, var(--float) 80%, transparent); font-size: calc(12px * var(--k)); }
 
+/* Rendering feedback over the effect side of 整体 and over 细节 while a preview is in flight.
+   pointer-events: none keeps clicking 整体 and dragging 细节 unblocked; @container shrinks or hides the badge when
+   the effect side is narrow (comparison slider dragged right, or a small window). */
+.render-veil {
+  position: absolute; top: 0; left: 0; overflow: hidden; pointer-events: none;
+  display: grid; place-items: center;
+  background: color-mix(in oklab, var(--float) 14%, transparent);
+  container: render-veil / size;
+}
+.render-veil.initial { background: color-mix(in oklab, var(--float) 28%, transparent); }
+.render-veil.delayed { animation: veil-in .18s ease .22s both; }
+.render-veil::before {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(105deg, transparent 22%, rgba(255, 255, 255, .16) 46%, rgba(255, 255, 255, .28) 50%, rgba(255, 255, 255, .16) 54%, transparent 78%);
+  transform: translateX(-100%);
+  animation: render-sweep 1.35s ease-in-out infinite;
+}
+.render-badge {
+  position: relative; display: inline-flex; align-items: center; gap: calc(7px * var(--k));
+  padding: calc(5px * var(--k)) calc(11px * var(--k)); border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: calc(4px * var(--k)); background: color-mix(in oklab, var(--float) 84%, transparent);
+  color: var(--chalk); font-size: calc(12px * var(--k)); font-weight: 700; white-space: nowrap;
+  box-shadow: var(--elev);
+}
+.render-spinner {
+  flex: none; width: calc(12px * var(--k)); height: calc(12px * var(--k));
+  border: 2px solid color-mix(in oklab, var(--chalk) 28%, transparent); border-top-color: var(--chalk);
+  border-radius: 50%; animation: spin .8s linear infinite;
+}
+@container render-veil (max-width: 11em) {
+  .render-badge { padding: calc(6px * var(--k)); border-radius: 50%; }
+  .render-label { display: none; }
+}
+@container render-veil (max-width: 4em) {
+  .render-badge { display: none; }
+}
+@container render-veil (max-height: 5.5em) {
+  .render-badge { display: none; }
+}
+@keyframes render-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+@keyframes veil-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .render-veil::before { animation: none; opacity: 0; }
+  .render-veil.delayed { animation: veil-in 0s linear .22s both; }
+  .render-spinner { animation: none; border-color: currentColor; opacity: .7; }
+}
+
 /* status bar */
 .status {
   grid-area: status; display: flex; align-items: center; gap: calc(16px * var(--k)); padding: 0 calc(12px * var(--k)); border-top: 1px solid var(--line);

@@ -299,6 +299,7 @@ export function createLook({ getDoc, getArt, request, edit, flash, setTip, focus
     cropImg: null,
     cropRect: null,
     fitBusy: false,
+    cropBusy: false,
     previewSession: 0,
     previewFailed: { fit: false, crop: false },
     drag: null,
@@ -309,6 +310,8 @@ export function createLook({ getDoc, getArt, request, edit, flash, setTip, focus
   };
   const fitCv = $('#fit');
   const cropCv = $('#crop');
+  const fitVeil = $('#fit-rendering');
+  const cropVeil = $('#crop-rendering');
   const stageColour = getComputedStyle(document.documentElement).getPropertyValue('--stage').trim();
 
   // ---------------------------------------------------------------- settings
@@ -760,6 +763,9 @@ export function createLook({ getDoc, getArt, request, edit, flash, setTip, focus
     L.size = { dpr, fitW: fitCv.width, fitH: fitCv.height, cropW: cw, cropH: cw,
       sx: fitCv.width / doc.width, sy: fitCv.height / doc.height, mode: A.mode };
     cmp.style.height = `${A.wh}px`;
+    fitVeil.style.height = `${A.wh}px`;
+    cropVeil.style.width = `${A.d}px`;
+    cropVeil.style.height = `${A.d}px`;
     // The slider is grabbed anywhere along its line. On a 整体 so narrow that this strip would take a third of it or
     // more (a very upright picture), only the round grip is: a click anywhere else is the picture's, to move 细节.
     cmp.classList.toggle('slim', 24 * k > A.ww / 3);
@@ -821,7 +827,9 @@ export function createLook({ getDoc, getArt, request, edit, flash, setTip, focus
   function endPreviews() {
     L.previewSession++;
     L.fitBusy = false;
+    L.cropBusy = false;
     renderFitStatus();
+    renderCropStatus();
   }
 
   // Another image: its previews have not failed.
@@ -846,23 +854,33 @@ export function createLook({ getDoc, getArt, request, edit, flash, setTip, focus
   const requestCrop = latest(async (isLatest) => {
     const doc = getDoc();
     if (!L.active || !doc || !L.size || !L.params || !L.info) return;
-    await updatePreview('crop', doc, isLatest, async (current) => {
-      const r = cropRect();
-      const q = query({ x0: r.x0, y0: r.y0, w: r.w, h: r.h });
-      const [res, check] = await Promise.all([
-        fetchRender(`/api/doc/${doc.id}/render/crop?${q}`),
-        L.showCheck ? renderBitmap(`/api/doc/${doc.id}/render/check?${q}`) : null,
-      ]);
-      const meta = JSON.parse(res.headers.get('X-Look') || '{}');
-      const img = await createImageBitmap(await res.blob());
-      if (!current()) return;
-      L.cropImg = img;
-      L.cropCheckImg = check;
-      L.cropRect = { x0: meta.x0, y0: meta.y0, w: meta.w, h: meta.h };
-      L.cropMs = meta.ms;
-      drawCrop();
-      drawFit();
-    });
+    const session = L.previewSession;
+    L.cropBusy = true;
+    renderCropStatus();
+    try {
+      await updatePreview('crop', doc, isLatest, async (current) => {
+        const r = cropRect();
+        const q = query({ x0: r.x0, y0: r.y0, w: r.w, h: r.h });
+        const [res, check] = await Promise.all([
+          fetchRender(`/api/doc/${doc.id}/render/crop?${q}`),
+          L.showCheck ? renderBitmap(`/api/doc/${doc.id}/render/check?${q}`) : null,
+        ]);
+        const meta = JSON.parse(res.headers.get('X-Look') || '{}');
+        const img = await createImageBitmap(await res.blob());
+        if (!current()) return;
+        L.cropImg = img;
+        L.cropCheckImg = check;
+        L.cropRect = { x0: meta.x0, y0: meta.y0, w: meta.w, h: meta.h };
+        L.cropMs = meta.ms;
+        drawCrop();
+        drawFit();
+      });
+    } finally {
+      if (session === L.previewSession) {
+        L.cropBusy = false;
+        renderCropStatus();
+      }
+    }
   });
 
   function drawCrop() {
@@ -888,6 +906,7 @@ export function createLook({ getDoc, getArt, request, edit, flash, setTip, focus
     L.peek = on;
     $('#peek-hint').classList.toggle('on', on);
     drawCrop();
+    renderCropStatus();
   }
 
   // ---------------------------------------------------------------- 整体 and the check overlay
@@ -898,6 +917,7 @@ export function createLook({ getDoc, getArt, request, edit, flash, setTip, focus
     // No region is solved (none has a line that could be solved): there is no texture to render, the effect is the
     // original itself. The marks are still asked for: the yellow of what gets no texture is all there is to show.
     const plain = !L.info.textured;
+    const session = L.previewSession;
     L.fitBusy = true;
     renderFitStatus();
     try {
@@ -913,8 +933,10 @@ export function createLook({ getDoc, getArt, request, edit, flash, setTip, focus
         drawFit();
       });
     } finally {
-      L.fitBusy = false;
-      renderFitStatus();
+      if (session === L.previewSession) {
+        L.fitBusy = false;
+        renderFitStatus();
+      }
     }
   });
   const fitSoon = () => requestFit(200);
@@ -927,9 +949,14 @@ export function createLook({ getDoc, getArt, request, edit, flash, setTip, focus
     c.fillRect(0, 0, W, H);
     const sx = Math.round(L.split * W);
     const art = getArt();
-    if (L.fitImg) c.drawImage(L.fitImg, 0, 0, W, H);
-    else if (art && L.info && !L.info.textured) c.drawImage(art, 0, 0, W, H);       // nothing textured: see requestFit
-    if (art && sx > 0) {
+    // Before the first effect arrives (or when nothing is textured), draw the original across the whole frame so the
+    // right side is never left as an empty grey hole while rendering.
+    const base = L.fitImg || art;
+    if (base) {
+      c.imageSmoothingQuality = 'high';
+      c.drawImage(base, 0, 0, W, H);
+    }
+    if (art && sx > 0 && L.fitImg) {
       c.save();
       c.beginPath();
       c.rect(0, 0, sx, H);
@@ -960,6 +987,17 @@ export function createLook({ getDoc, getArt, request, edit, flash, setTip, focus
 
   function renderFitStatus() {
     $('#fit-status').textContent = L.fitBusy ? t('更新中…') : t('缩到窗口大小，看整体观感');
+    fitVeil.hidden = !L.fitBusy;
+    fitVeil.classList.toggle('initial', L.fitBusy && !L.fitImg);
+    fitCv.setAttribute('aria-busy', String(L.fitBusy));
+  }
+
+  function renderCropStatus() {
+    const show = L.cropBusy && !(L.peek && L.cropImg);
+    cropVeil.hidden = !show;
+    cropVeil.classList.toggle('initial', show && !L.cropImg);
+    cropVeil.classList.toggle('delayed', show && !!L.cropImg);
+    cropCv.setAttribute('aria-busy', String(L.cropBusy));
   }
 
   const cmp = $('#compare');
@@ -967,8 +1005,11 @@ export function createLook({ getDoc, getArt, request, edit, flash, setTip, focus
   function placeCompare() {
     if (!L.size) return;
     const w = L.size.fitW / L.size.dpr;
+    const splitX = L.split * w;
     const p = Math.round(L.split * 100);
-    cmp.style.left = `${L.split * w}px`;
+    cmp.style.left = `${splitX}px`;
+    fitVeil.style.left = `${splitX}px`;
+    fitVeil.style.width = `${Math.max(0, w - splitX)}px`;
     cmp.setAttribute('aria-valuenow', String(p));
     cmp.setAttribute('aria-valuetext', t('左边 {p}% 是原图', { p }));
     const room = L.tagsFit !== false;
@@ -1398,6 +1439,7 @@ export function createLook({ getDoc, getArt, request, edit, flash, setTip, focus
   // server's word back). Nor are they if the waiting edit could not be saved (shown already): it stays on screen,
   // to send again.
   let reading = Promise.resolve();    // the latest reading of the settings, done or still on its way
+  let readSeq = 0;
   function load() {
     const run = read();
     reading = run.catch(() => {});
@@ -1406,32 +1448,54 @@ export function createLook({ getDoc, getArt, request, edit, flash, setTip, focus
   async function read() {
     const doc = getDoc();
     if (!doc) return;
-    const seen = edits;
-    const named = L.presetName;
-    let kept = false;
-    try { await flush(); } catch { kept = true; }
-    const info = await request('GET', `/api/doc/${doc.id}/look`);
-    if (!getDoc() || getDoc().id !== doc.id) return;
-    // Read before an undo or redo the page has since been told of (撤销 pressed twice): the reading asked for then
-    // brings the newer word. An answer of the step the page knows is taken, whichever reading it answers.
-    if (info.look_rev < L.lookRev) return;
-    L.info = info;
-    if (!L.params || (!kept && !unsaved && edits === seen)) {
-      L.params = { ...info.params };
-      // the server's word, so 撤销 and 重做 bring the preset back too; unless a preset was picked or named since
-      // this reading was asked for: that is the newer word, and namePreset sends it now that the reading is in
-      if (L.presetName === named) L.presetName = info.preset ?? null;
-      L.gesture = null;
-      L.newStep = true;
+    const myRead = ++readSeq;
+    const pendingFit = L.active && !L.fitImg;
+    const pendingCrop = L.active && !L.cropImg;
+    if (pendingFit) { L.fitBusy = true; renderFitStatus(); }
+    if (pendingCrop) { L.cropBusy = true; renderCropStatus(); }
+    let started = false;
+    try {
+      const seen = edits;
+      const named = L.presetName;
+      let kept = false;
+      try { await flush(); } catch { kept = true; }
+      const info = await request('GET', `/api/doc/${doc.id}/look`);
+      if (!getDoc() || getDoc().id !== doc.id) return;
+      // Read before an undo or redo the page has since been told of (撤销 pressed twice): the reading asked for then
+      // brings the newer word. An answer of the step the page knows is taken, whichever reading it answers.
+      if (info.look_rev < L.lookRev) return;
+      L.info = info;
+      if (!L.params || (!kept && !unsaved && edits === seen)) {
+        L.params = { ...info.params };
+        // the server's word, so 撤销 and 重做 bring the preset back too; unless a preset was picked or named since
+        // this reading was asked for: that is the newer word, and namePreset sends it now that the reading is in
+        if (L.presetName === named) L.presetName = info.preset ?? null;
+        L.gesture = null;
+        L.newStep = true;
+      }
+      if (L.layer >= layerCount()) L.layer = layerCount() - 1;
+      renderControls();
+      renderInfo();
+      history();
+      layout();
+      if (L.active && L.size) {
+        started = true;
+        // Mark busy immediately so re-entering while a previous render is still draining in latest() shows no gap.
+        L.fitBusy = true;
+        L.cropBusy = true;
+        renderFitStatus();
+        renderCropStatus();
+        requestCrop();
+        requestFit();
+      } else {
+        renderFitStatus();
+      }
+    } finally {
+      if (!started && myRead === readSeq) {
+        if (pendingFit) { L.fitBusy = false; renderFitStatus(); }
+        if (pendingCrop) { L.cropBusy = false; renderCropStatus(); }
+      }
     }
-    if (L.layer >= layerCount()) L.layer = layerCount() - 1;
-    renderControls();
-    renderInfo();
-    history();
-    layout();
-    renderFitStatus();
-    requestCrop();
-    requestFit();
   }
 
   function refresh() {
@@ -1651,6 +1715,7 @@ export function createLook({ getDoc, getArt, request, edit, flash, setTip, focus
     enter() {
       L.active = true;
       for (const b of document.querySelectorAll('.seg-btn[data-zoom]')) b.setAttribute('aria-checked', String(+b.dataset.zoom === L.zoom));
+      layout();
       load().catch((e) => flash(e.message, true));
       loadPresets().catch((e) => flash(e.message, true));
     },
